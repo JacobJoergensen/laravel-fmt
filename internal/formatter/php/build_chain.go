@@ -101,6 +101,10 @@ func (b *builder) postfix(e parser.Expr, stmtLevel bool) *document.Doc {
 		return b.preservedChain(headDoc, links)
 	}
 
+	if arrowBody && headAloneOnItsLine(head, links) {
+		return b.headLadder(headDoc, links)
+	}
+
 	// Fewer than two `->method()` steps is not a fluent chain, so keep it inline
 	// (a bare `->property` step is not a call and does not force a break),
 	// EXCEPT a single method call on a call head with a non-huggable argument:
@@ -260,7 +264,7 @@ func (b *builder) postfix(e parser.Expr, stmtLevel bool) *document.Doc {
 		// the same reason; beyond one call the hug belongs to an inner step rather
 		// than to the head, and collapsing the whole chain onto it reads wrong.
 		headHug := methodCalls == 1 && headHugsBlockArg(e) && !b.arrowHeadBreaksOnlyWhereWrapped(e)
-		if chainEndsInBlockHug(e) || headHug {
+		if b.chainEndsInBlockHug(e) || headHug {
 			chosen := document.ConditionalGroup(chainConcat(headDoc, links), broken)
 			if call != nil && b.argsPrintBroken(call) {
 				return document.Concat(chosen, document.BreakParent())
@@ -272,7 +276,7 @@ func (b *builder) postfix(e parser.Expr, stmtLevel bool) *document.Doc {
 		return linkGroup(broken)
 	}
 
-	if (headEnd >= 0 || isNewExpr(head)) && !stmtLevel && !chainEndsInBlockHug(e) {
+	if (headEnd >= 0 || isNewExpr(head)) && !stmtLevel && !b.chainEndsInBlockHug(e) {
 		if doc, ok := b.closerTail(head, headDoc, links, headEnd, structure, general); ok {
 			return doc
 		}
@@ -613,15 +617,17 @@ func isPropertyArrow(l chainLink) bool {
 }
 
 // chainEndsInBlockHug reports whether the outermost call's last argument hugs
-// its opener (see argsEndInBlockHug). An arrow function does not: its
-// expression body forces no break, so the ordinary group handles it.
-func chainEndsInBlockHug(e parser.Expr) bool {
+// its opener (see argsEndInBlockHug). An arrow function does only when its body
+// ladders below its head, which closes the call on its own line as a closure
+// does; any other expression body forces no break, so the ordinary group
+// handles it.
+func (b *builder) chainEndsInBlockHug(e parser.Expr) bool {
 	call, ok := e.(*parser.CallExpr)
-	if !ok {
+	if !ok || len(call.Args) == 0 {
 		return false
 	}
 
-	return argsEndInBlockHug(call.Args)
+	return argsEndInBlockHug(call.Args) || b.arrowBodyLadders(call.Args[len(call.Args)-1])
 }
 
 // arrowReturnsPlainCall reports whether args end in an arrow returning a call
@@ -801,10 +807,10 @@ func (b *builder) qualifiesTrailingBreak(e parser.Expr, stmtLevel bool) bool {
 
 	// A head hugging a braced argument renders multi-line and ends on its own
 	// closer, so the method reads better against that closer than over-indented
-	// under a broken chain. An arrow function is excluded for the reason
-	// chainEndsInBlockHug excludes it: an expression body forces no break, so the
-	// head may be one long line, and headHugsBlockArg leaves the shape to the
-	// printer instead of fixing it here.
+	// under a broken chain. An arrow function is excluded: an expression body
+	// forces no break, so the head may be one long line, and headHugsBlockArg
+	// leaves the shape to the printer instead of fixing it here. A laddered body
+	// does force one, so the forced-break check above already glues the method.
 	if n := len(headArgs); n > 0 && isBlockLikeArg(headArgs[n-1]) && !isArrowFnArg(headArgs[n-1]) {
 		return false
 	}
@@ -1279,7 +1285,9 @@ func (b *builder) staysOnStatementLine(e parser.Expr) bool {
 // A single call on a head that is not itself a call never leaves the head
 // line: postfix keeps it there before it measures anything.
 func callStaysOnHead(e parser.Expr) bool {
-	return memberCalls(e) == 1 && chainHeadCall(trailingCall(e)) == nil
+	_, _, movable := chainHeadWithArgs(trailingCall(e))
+
+	return memberCalls(e) == 1 && !movable
 }
 
 func memberCalls(e parser.Expr) int {
@@ -1778,6 +1786,12 @@ func (b *builder) hugOpenerWidth(arg parser.Expr) int {
 			return document.FlatWidth(b.expr(v), tab) - document.FlatWidth(b.expr(v.Expr), tab) + b.hugOpenerWidth(v.Expr)
 		}
 	case *parser.ArrowFnExpr:
+		if b.arrowBodyLadders(v) {
+			width, _ := document.BrokenPrefixWidth(b.expr(v), tab)
+
+			return width
+		}
+
 		prefix := document.FlatWidth(b.expr(v), tab) - document.FlatWidth(b.expr(v.Body), tab)
 
 		// argList keeps an author-broken list broken and never hugs into it. Only
@@ -2605,6 +2619,30 @@ func (b *builder) preservedChain(headDoc *document.Doc, links []chainLink) *docu
 	}
 
 	return document.Concat(document.Concat(head...), document.Indent(document.Concat(steps...)))
+}
+
+// headAloneOnItsLine must agree with arrowBodyLadders, which reads the same
+// link from the source.
+func headAloneOnItsLine(head parser.Expr, links []chainLink) bool {
+	_, bare := head.(*parser.VariableExpr)
+
+	return bare && len(links) > 0 && links[0].access && links[0].brokeBefore
+}
+
+// headLadder: both layouts leave the head alone on its line, so the next pass
+// takes this path again and reads the ladder back as the author's. The fit
+// counts the statement's tail, only a column or two cautious inside a call.
+func (b *builder) headLadder(headDoc *document.Doc, links []chainLink) *document.Doc {
+	if b.chainLayoutFits(headDoc, links) {
+		return b.preservedChain(headDoc, links)
+	}
+
+	laddered := slices.Clone(links)
+	for i := range laddered {
+		laddered[i].brokeBefore = laddered[i].access
+	}
+
+	return b.preservedChain(headDoc, laddered)
 }
 
 func chainConcat(headDoc *document.Doc, links []chainLink) *document.Doc {

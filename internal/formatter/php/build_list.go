@@ -62,8 +62,9 @@ func (b *builder) argListHug(args []parser.Expr, trailing trailingComma) (*docum
 	}
 
 	soleOverflows := sole != nil && b.soleArgOverflows(sole, linkArgs)
+	laddered := b.arrowBodyLadders(args[last])
 	hugs := b.huggableArg(args[last]) || soleOverflows || sole != nil && b.keptBrokenArrowBody(args[0]) ||
-		b.lastArrowOverflows(args, linkArgs)
+		b.lastArrowOverflows(args, linkArgs) || laddered
 
 	if hugs && !allNamed && !noHug && !authorBroken {
 		leading := make([]*document.Doc, last)
@@ -198,7 +199,8 @@ func (b *builder) argListHug(args []parser.Expr, trailing trailingComma) (*docum
 				opener = head
 			}
 
-			widthOK = !hangsChainLinks(arrow.Body) && !whole && leadingWidth+opener <= budget
+			// A laddered body's links hang inside the call, whose `)` closes below them.
+			widthOK = (laddered || !hangsChainLinks(arrow.Body)) && !whole && leadingWidth+opener <= budget
 		}
 
 		if leadingFlattened && widthOK {
@@ -226,7 +228,12 @@ func (b *builder) argListHug(args []parser.Expr, trailing trailingComma) (*docum
 				lastDoc = b.expr(args[last])
 			}
 
-			parts = append(parts, lastDoc, document.Text(")"))
+			parts = append(parts, lastDoc)
+			if laddered {
+				parts = append(parts, document.HardLine())
+			}
+
+			parts = append(parts, document.Text(")"))
 
 			return document.Concat(parts...), true
 		}
@@ -468,14 +475,38 @@ func (b *builder) listedArg(a parser.Expr) *document.Doc {
 
 // hangsChainLinks reports whether e is a chain that opens no block, so a break
 // in it falls between its links: two or more steps, or one step on a call head
-// (`resolve(X::class)->render(…)`), which breaks before that step.
+// (`resolve(X::class)->render(…)`), which breaks before that step. The spine
+// stops at a subscript, so calls are counted across it too (`$p->m()[0]->n()`).
 func hangsChainLinks(e parser.Expr) bool {
 	call, ok := e.(*parser.CallExpr)
 	if !ok || opensBlock(call) {
 		return false
 	}
 
-	return len(collectChainSpine(call)) >= 2 || chainHeadCall(call) != nil
+	return len(collectChainSpine(call)) >= 2 || callsAcrossSubscripts(call) >= 2 || chainHeadCall(call) != nil
+}
+
+func callsAcrossSubscripts(e parser.Expr) int {
+	calls := 0
+
+	for cur := e; ; {
+		switch n := cur.(type) {
+		case *parser.CallExpr:
+			member, ok := n.Callee.(*parser.MemberExpr)
+			if !ok {
+				return calls
+			}
+
+			calls++
+			cur = member.Object
+		case *parser.MemberExpr:
+			cur = n.Object
+		case *parser.SubscriptExpr:
+			cur = n.Array
+		default:
+			return calls
+		}
+	}
 }
 
 func opensBlock(e parser.Expr) bool {
@@ -847,6 +878,48 @@ func (b *builder) keptBrokenArrowBody(arg parser.Expr) bool {
 	}
 
 	return len(args) > 0 && b.authorBroke(args[0].Span().Start.Offset)
+}
+
+// arrowBodyLadders reports the Inertia docs' `fn (Assert $page) => $page` with
+// `->component(…)` below. It must read the first link as flattenChain does, or
+// headAloneOnItsLine ladders a body this does not hug.
+func (b *builder) arrowBodyLadders(arg parser.Expr) bool {
+	arrow, ok := hugValue(arg).(*parser.ArrowFnExpr)
+	if !ok {
+		return false
+	}
+
+	if _, callBody := arrow.Body.(*parser.CallExpr); !callBody {
+		return false
+	}
+
+	for cur := arrow.Body; ; {
+		var (
+			base     parser.Expr
+			operator parser.Token
+		)
+
+		switch n := cur.(type) {
+		case *parser.CallExpr:
+			base = n.Callee
+		case *parser.MemberExpr:
+			base, operator = n.Object, n.Arrow
+		case *parser.StaticMemberExpr:
+			base, operator = n.Class, n.ScopeRes
+		case *parser.SubscriptExpr:
+			base = n.Array
+		default:
+			return false
+		}
+
+		if _, bare := base.(*parser.VariableExpr); !bare {
+			cur = base
+
+			continue
+		}
+
+		return has(operator) && b.newlineBefore(operator.Span.Start.Offset)
+	}
 }
 
 func (b *builder) soleArgOverflows(arg *document.Doc, linkArgs bool) bool {

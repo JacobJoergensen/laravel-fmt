@@ -4,8 +4,12 @@
 * Improved ternary branches to sit one level deeper below a condition broken at its operators
 * Improved an assigned argument, like `$rows = [`, to hug the way its value does
 * Improved a keyed single-row array, like `['data' => [`, to keep the author's hug
+* Improved `fn ($page) => $page` with its chain below to keep that shape
 * Fixed Statamic Antlers templates (`.antlers.html`) being formatted as HTML
 * Fixed the blank line between `switch` cases being dropped
+* Fixed SVG `<tspan>` and `<textPath>` breaking up a `<text>` line
+* Fixed a call on an unwrapped `new Foo()` changing on a second run
+* Fixed an arrow chain past a subscript, like `$p->a()[0]->b()`, hanging at the call's indent
 
 ## Version 0.15.0 (2026-11-27)
 * Improved a directive argument that spans lines to always break the layout around it

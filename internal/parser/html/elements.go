@@ -35,6 +35,9 @@ var inlineElements = [...][]byte{
 	[]byte("samp"), []byte("small"), []byte("span"), []byte("strong"),
 	[]byte("sub"), []byte("sup"), []byte("time"), []byte("u"), []byte("var"),
 	[]byte("wbr"),
+	// SVG's spans inside <text>. <text> itself strips the space at its edges,
+	// so it lays out as a block.
+	[]byte("textPath"), []byte("tspan"),
 }
 
 // embeddedElements are replaced and embedded content, display:inline in the

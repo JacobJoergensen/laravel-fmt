@@ -20,6 +20,10 @@ $other = fn () => $this
         'alpha' => 'first',
     ])->label('x');
 
+$glued = fn () => $this->with([
+    'alpha' => 'first',
+])->label('x');
+
 $total = collect([])->each(function () {
     run();
 })->reduce([], function (A $carry): A {}) % (fn (): int => (((string) 100000 % 100) % compute((string) 1000000000 % 100)));

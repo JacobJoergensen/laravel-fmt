@@ -22,10 +22,14 @@ $handler = fn () => make()->with([
     ->label('a label long enough that it cannot ride the closer of the array above at all, not even close at all')
     ->tag('yy');
 
-$other = fn () => $this->with([
+$other = fn () => $this
+    ->with([
+        'alpha' => 'first',
+    ])->label('x');
+
+$glued = fn () => $this->with([
     'alpha' => 'first',
-])
-    ->label('x');
+])->label('x');
 
 $total = collect([])->each(function () {
     run();

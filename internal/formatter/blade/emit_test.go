@@ -58,6 +58,23 @@ func TestFormatBlockInlineBodyKeepsInnerSpace(t *testing.T) {
 	}
 }
 
+func TestFormatSvgTspanFlowsInsideItsTextLikeASpan(t *testing.T) {
+	src := []byte("<svg>\n<text x=\"1\" y=\"2\">\n<tspan class=\"ink\">{{ $total }}</tspan> {{ $commits }} in the last year\n" +
+		"· <tspan class=\"lane\">x</tspan> current\n</text>\n</svg>\n")
+	want := "<svg>\n    <text x=\"1\" y=\"2\">\n        <tspan class=\"ink\">{{ $total }}</tspan> {{ $commits }} in the last year\n" +
+		"        · <tspan class=\"lane\">x</tspan> current\n    </text>\n</svg>\n"
+
+	got := mustFormat(t, src, config.Default())
+
+	if string(got) != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+
+	if twice := mustFormat(t, got, config.Default()); !bytes.Equal(twice, got) {
+		t.Fatalf("not idempotent.\n=== once ===\n%s\n=== twice ===\n%s", got, twice)
+	}
+}
+
 func TestFormatInlineElementLooseChildrenExplode(t *testing.T) {
 	src := []byte(`<div>
     <span class="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-sunken text-zinc-500">

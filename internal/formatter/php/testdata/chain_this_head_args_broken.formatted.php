@@ -40,13 +40,12 @@ class Panel
             $this->item->identifier,
         )->to('dialog.invite');
 
-        $items->each(
-            fn ($item) => $this
-                ->send(
-                    'open-dialog',
-                    $item,
-                )
-                ->to('dialog.invite'),
+        $items->each(fn ($item) => $this
+            ->send(
+                'open-dialog',
+                $item,
+            )
+            ->to('dialog.invite')
         );
 
         $this->send('open-dialog', fn ($item) => [
@@ -73,13 +72,11 @@ class Panel
                 ->withContent('notes.txt', "First line of the uploaded notes.\n\nSecond line of the uploaded notes."))
             ->toCollection('attachments');
 
-        $items->each(
-            fn ($item) => $this
-                ->send(
-                    'open-dialog',
-                    $item,
-                )
-                ->to('dialog.invite'),
+        $items->each(fn ($item) => $this
+            ->send(
+                'open-dialog',
+                $item,
+            )->to('dialog.invite')
         );
     }
 

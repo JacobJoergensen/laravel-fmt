@@ -21,6 +21,24 @@ func TestTrailingCallIgnoresAConcatWrappedHead(t *testing.T) {
 	}
 }
 
+func TestCallOnAParenthesislessNewMovesDownWithItsHug(t *testing.T) {
+	src := []byte("<?php\n\n$tools = new ExampleToolDecisionProvider()->tools('Tell me about badges, how they evolved and what people think of them.', [\n" +
+		"    new Message('user', 'a'),\n]);\n")
+	want := "<?php\n\n$tools = new ExampleToolDecisionProvider()\n" +
+		"    ->tools('Tell me about badges, how they evolved and what people think of them.', [\n" +
+		"        new Message('user', 'a'),\n    ]);\n"
+
+	got := mustFormat(t, src, config.Default())
+
+	if string(got) != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+
+	if twice := mustFormat(t, got, config.Default()); !bytes.Equal(twice, got) {
+		t.Fatalf("not idempotent.\n=== once ===\n%s\n=== twice ===\n%s", got, twice)
+	}
+}
+
 func TestTailRidesTheCloserOfAHuggedArrowCall(t *testing.T) {
 	src := []byte("<?php\n\nfunction foo(): void {\n" +
 		"    $inner->whereFoo('shareable', [File::class, Folder::class], fn (Builder $s) => $s->whereLike('display_name_of_the_shared_item', $searchTermEnteredByTheUserInTheBox))" +

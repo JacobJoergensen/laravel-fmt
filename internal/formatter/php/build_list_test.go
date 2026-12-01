@@ -8,6 +8,22 @@ import (
 	"github.com/JacobJoergensen/laravel-fmt/internal/config"
 )
 
+func TestArrowChainPastASubscriptUnhugsLikeAnyChain(t *testing.T) {
+	src := []byte("<?php\n\n$this->get('/x')->assertView(fn ($p) => $p->" + strings.Repeat("m", 85) + "()[0]->has('b', 1));\n")
+	want := "<?php\n\n$this->get('/x')->assertView(\n    fn ($p) => $p->" + strings.Repeat("m", 85) + "()[0]\n" +
+		"        ->has('b', 1),\n);\n"
+
+	got := mustFormat(t, src, config.Default())
+
+	if string(got) != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+
+	if twice := mustFormat(t, got, config.Default()); !bytes.Equal(twice, got) {
+		t.Fatalf("not idempotent.\n=== once ===\n%s\n=== twice ===\n%s", got, twice)
+	}
+}
+
 func TestValueStaysOnItsArrowLineWhenPintJoinsIt(t *testing.T) {
 	cases := []struct {
 		name string
