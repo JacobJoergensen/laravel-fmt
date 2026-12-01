@@ -648,9 +648,7 @@ func argsEndInBody(args []parser.Expr) bool {
 	}
 
 	last := args[len(args)-1]
-	if n, ok := last.(*parser.NamedArgExpr); ok {
-		last = n.Value
-	}
+	last = hugValue(last)
 
 	switch last.(type) {
 	case *parser.ClosureExpr, *parser.MatchExpr:
@@ -668,9 +666,7 @@ func argsEndInBlockHug(args []parser.Expr) bool {
 	}
 
 	last := args[len(args)-1]
-	if n, ok := last.(*parser.NamedArgExpr); ok {
-		last = n.Value
-	}
+	last = hugValue(last)
 
 	switch v := last.(type) {
 	case *parser.ClosureExpr, *parser.MatchExpr:
@@ -1010,9 +1006,7 @@ func (b *builder) linkOpenerWidth(mem *parser.MemberExpr, call *parser.CallExpr)
 	}
 
 	last := call.Args[len(call.Args)-1]
-	if n, ok := last.(*parser.NamedArgExpr); ok {
-		last = n.Value
-	}
+	last = hugValue(last)
 
 	if arr, isArray := last.(*parser.ArrayExpr); isArray && len(arr.Elements) > 0 {
 		return b.measureWidth(func() int {
@@ -1162,9 +1156,7 @@ func (b *builder) arrayLinkFitsAlone(call *parser.CallExpr, stmtLevel bool) bool
 	}
 
 	last := call.Args[len(call.Args)-1]
-	if n, ok := last.(*parser.NamedArgExpr); ok {
-		last = n.Value
-	}
+	last = hugValue(last)
 
 	if _, ok := last.(*parser.ArrayExpr); !ok && !callEndsInArray(last) {
 		return false
@@ -1268,9 +1260,7 @@ func hugsInsideOut(args []parser.Expr) bool {
 const maxShortListUses = 2
 
 func shortListClosure(arg parser.Expr) *parser.ClosureExpr {
-	if n, ok := arg.(*parser.NamedArgExpr); ok {
-		arg = n.Value
-	}
+	arg = hugValue(arg)
 
 	c, ok := arg.(*parser.ClosureExpr)
 	if !ok || len(c.Params) > 1 || len(c.Uses) > maxShortListUses || len(c.Params)+len(c.Uses) == 0 {
@@ -1430,9 +1420,7 @@ func (b *builder) arrayHugOpener(e parser.Expr, headDoc *document.Doc, links []c
 	}
 
 	last := call.Args[len(call.Args)-1]
-	if n, ok := last.(*parser.NamedArgExpr); ok {
-		last = n.Value
-	}
+	last = hugValue(last)
 
 	if arr, ok := last.(*parser.ArrayExpr); !ok || !arrayHasValue(arr.Elements) {
 		return 0, false
@@ -1477,9 +1465,7 @@ func hugsClosure(call *parser.CallExpr) bool {
 	}
 
 	last := call.Args[len(call.Args)-1]
-	if n, ok := last.(*parser.NamedArgExpr); ok {
-		last = n.Value
-	}
+	last = hugValue(last)
 
 	_, ok := last.(*parser.ClosureExpr)
 
@@ -1513,9 +1499,7 @@ func isChainHeadCall(call *parser.CallExpr) bool {
 }
 
 func hugCloserWidth(arg parser.Expr) int {
-	if n, ok := arg.(*parser.NamedArgExpr); ok {
-		arg = n.Value
-	}
+	arg = hugValue(arg)
 
 	switch v := arg.(type) {
 	case *parser.CallExpr:
@@ -1537,9 +1521,7 @@ func hugsBracketedBlock(call *parser.CallExpr) bool {
 	}
 
 	last := call.Args[len(call.Args)-1]
-	if n, ok := last.(*parser.NamedArgExpr); ok {
-		last = n.Value
-	}
+	last = hugValue(last)
 
 	switch v := last.(type) {
 	case *parser.ClosureExpr:
@@ -1782,10 +1764,15 @@ func (b *builder) hugOpenerWidth(arg parser.Expr) int {
 	tab := b.cfg.IndentWidth
 
 	switch v := arg.(type) {
-	case *parser.NamedArgExpr:
-		return len(v.Name.Text) + len(": ") + b.hugOpenerWidth(v.Value)
+	case *parser.NamedArgExpr, *parser.AssignExpr:
+		return b.hugPrefixWidth(arg) + b.hugOpenerWidth(hugValue(arg))
 	case *parser.ArrayExpr:
-		return len(v.KeywordPrefix.Text) + len(v.Open.Text)
+		opener := len(v.KeywordPrefix.Text) + len(v.Open.Text)
+		if el := b.soleHuggedElement(v); el != nil && el.Key != nil {
+			opener += b.hugKeyWidth(el.Key)
+		}
+
+		return opener
 	case *parser.CastExpr:
 		if castsArray(v) {
 			return document.FlatWidth(b.expr(v), tab) - document.FlatWidth(b.expr(v.Expr), tab) + b.hugOpenerWidth(v.Expr)
@@ -1820,6 +1807,35 @@ func (b *builder) hugOpenerWidth(arg parser.Expr) int {
 	width, _ := document.FlatPrefixWidth(b.expr(arg), tab)
 
 	return width
+}
+
+func (b *builder) hugPrefixWidth(arg parser.Expr) int {
+	width := 0
+
+	for {
+		switch v := arg.(type) {
+		case *parser.NamedArgExpr:
+			width += len(v.Name.Text) + len(": ")
+			arg = v.Value
+		case *parser.AssignExpr:
+			width += b.measureWidth(func() int { return document.FlatWidth(b.expr(v.Left), b.cfg.IndentWidth) })
+			width += len(" ") + len(v.Op.Text) + len(" ")
+
+			if v.ByRef {
+				width += len("&")
+			}
+
+			arg = v.Right
+		default:
+			return width
+		}
+	}
+}
+
+func (b *builder) hugKeyWidth(key parser.Expr) int {
+	keyWidth := b.measureWidth(func() int { return document.FlatWidth(b.expr(key), b.cfg.IndentWidth) })
+
+	return keyWidth + len(" => ")
 }
 
 // brokenCalleeOpener is the width of the line a call's callee opens when an
@@ -2033,9 +2049,7 @@ func headHugsBlockArg(e parser.Expr) bool {
 }
 
 func isBlockLikeArg(arg parser.Expr) bool {
-	if n, ok := arg.(*parser.NamedArgExpr); ok {
-		arg = n.Value
-	}
+	arg = hugValue(arg)
 
 	switch arg.(type) {
 	case *parser.ClosureExpr, *parser.ArrowFnExpr, *parser.MatchExpr:

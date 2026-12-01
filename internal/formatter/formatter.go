@@ -60,6 +60,10 @@ func DetectLanguage(path string) Language {
 		return LangBlade
 	case strings.HasSuffix(lower, ".php"):
 		return LangPHP
+	case strings.HasSuffix(lower, ".antlers.html"):
+		// Statamic's Antlers puts quotes and `=>` inside its `{{ }}` tags, so
+		// an HTML layout would rewrite them as attributes.
+		return LangUnknown
 	case strings.HasSuffix(lower, ".html"):
 		return LangHTML
 	case strings.HasSuffix(lower, ".css"):

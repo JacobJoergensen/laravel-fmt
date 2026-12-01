@@ -36,6 +36,7 @@ func TestDetectLanguageByExtension(t *testing.T) {
 		{filepath.Join("app", ".ai", "skills", "deploy", "SKILL.blade.php"), LangUnknown},
 		{"vendor/acme/pkg/resources/boost/guidelines/core.blade.php", LangUnknown},
 		{"resources/views/boost.blade.php", LangBlade},
+		{"resources/views/partials/favicon.antlers.html", LangUnknown},
 		{"deploy.yml", LangYAML},
 		{"docker-compose.yaml", LangYAML},
 		{"phpunit.xml", LangXML},

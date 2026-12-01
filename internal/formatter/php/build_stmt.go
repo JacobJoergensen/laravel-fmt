@@ -335,12 +335,17 @@ func (b *builder) switchStmt(n *parser.SwitchStmt) *document.Doc {
 
 	savedStmt := b.stmtStart
 
-	for _, c := range n.Cases {
+	for i, c := range n.Cases {
 		// A case is neither a statement nor an expression, so its keyword
 		// offset owns the comments above it, which also keeps the case's own
 		// expression from claiming them.
 		offset := c.Keyword.Span.Start.Offset
 		lead := b.allComments(offset)
+
+		if i > 0 && b.blankBefore(offset) {
+			cases = append(cases, document.HardLine())
+		}
+
 		b.stmtStart = offset
 
 		head := document.Text("default:")
@@ -352,6 +357,10 @@ func (b *builder) switchStmt(n *parser.SwitchStmt) *document.Doc {
 
 		for _, comment := range lead {
 			cases = append(cases, document.HardLine(), comment)
+		}
+
+		if len(lead) > 0 && b.blankAfterComments(offset) {
+			cases = append(cases, document.HardLine())
 		}
 
 		body := head

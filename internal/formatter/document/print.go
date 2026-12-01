@@ -132,6 +132,9 @@ func (p *printer) step(c cmd) {
 	case kindIndent:
 		p.push(c.indent+p.opts.TabWidth, c.mode, c.prefix, c.doc.parts[0])
 
+	case kindIndentFromLine:
+		p.push(max(c.indent, p.lineIndent)+p.opts.TabWidth, c.mode, c.prefix, c.doc.parts[0])
+
 	case kindLinePrefix:
 		p.push(c.indent, c.mode, c.prefix+c.doc.text, c.doc.parts[0])
 
@@ -411,6 +414,9 @@ func (p *printer) fitsWith(next cmd, fm fitMode) bool {
 		case kindIndent:
 			p.fitStack = append(p.fitStack, cmd{c.indent + p.opts.TabWidth, c.mode, c.doc.parts[0], c.prefix})
 
+		case kindIndentFromLine:
+			p.fitStack = append(p.fitStack, cmd{max(c.indent, p.lineIndent) + p.opts.TabWidth, c.mode, c.doc.parts[0], c.prefix})
+
 		case kindLinePrefix:
 			p.fitStack = append(p.fitStack, cmd{c.indent, c.mode, c.doc.parts[0], c.prefix})
 
@@ -583,7 +589,7 @@ func propagateBreaks(d *Doc) bool {
 
 		return d.mustWrap
 
-	case kindIndent, kindLinePrefix, kindOpener, kindContinued, kindFromStructure:
+	case kindIndent, kindIndentFromLine, kindLinePrefix, kindOpener, kindContinued, kindFromStructure:
 		return propagateBreaks(d.parts[0])
 
 	case kindCondGroup:

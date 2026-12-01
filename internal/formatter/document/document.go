@@ -29,6 +29,7 @@ const (
 	kindOpener
 	kindContinued
 	kindFromStructure
+	kindIndentFromLine
 )
 
 // Doc is a node in the document tree. Its fields are ordered and groupID is
@@ -225,6 +226,11 @@ func FromStructure(doc *Doc) *Doc {
 // Indent increases the indentation of any line breaks inside doc by one level.
 func Indent(doc *Doc) *Doc { return &Doc{kind: kindIndent, parts: []*Doc{doc}} }
 
+// IndentFromLine indents doc one level past its depth or its line, if deeper.
+func IndentFromLine(doc *Doc) *Doc {
+	return &Doc{kind: kindIndentFromLine, parts: []*Doc{doc}}
+}
+
 // LineSuffix defers doc to the next line break so a trailing comment rides the
 // code line instead of splitting it.
 func LineSuffix(doc *Doc) *Doc { return &Doc{kind: kindLineSuffix, parts: []*Doc{doc}} }
@@ -268,7 +274,7 @@ func HidesForcedBreak(d *Doc) bool {
 		}
 
 		return true
-	case kindConcat, kindGroup, kindIndent, kindLinePrefix, kindOpener, kindContinued, kindFromStructure:
+	case kindConcat, kindGroup, kindIndent, kindIndentFromLine, kindLinePrefix, kindOpener, kindContinued, kindFromStructure:
 		return slices.ContainsFunc(d.parts, HidesForcedBreak)
 	case kindText, kindLine, kindSoftLine, kindHardLine, kindLineSuffix, kindBreakParent,
 		kindIfBreak, kindHeredoc, kindVerbatim, kindAlignGap:
@@ -285,7 +291,7 @@ func CanBreak(d *Doc) bool {
 		return true
 	case kindText, kindAlignGap:
 		return false
-	case kindConcat, kindGroup, kindIndent, kindLineSuffix, kindIfBreak, kindLinePrefix, kindFromStructure:
+	case kindConcat, kindGroup, kindIndent, kindIndentFromLine, kindLineSuffix, kindIfBreak, kindLinePrefix, kindFromStructure:
 		return slices.ContainsFunc(d.parts, CanBreak)
 	case kindCondGroup, kindOpener, kindContinued:
 		return CanBreak(d.parts[0])
@@ -316,7 +322,7 @@ func FlatWidth(d *Doc, tabWidth int) int {
 		return 0
 	case kindHardLine, kindHeredoc, kindVerbatim:
 		return ForcedBreakWidth
-	case kindGroup, kindIndent, kindLinePrefix, kindCondGroup, kindOpener, kindContinued, kindFromStructure:
+	case kindGroup, kindIndent, kindIndentFromLine, kindLinePrefix, kindCondGroup, kindOpener, kindContinued, kindFromStructure:
 		return FlatWidth(d.parts[0], tabWidth)
 	case kindIfBreak:
 		return FlatWidth(d.parts[1], tabWidth)
@@ -362,7 +368,7 @@ func BrokenPrefixWidth(d *Doc, tabWidth int) (int, bool) {
 		return 0, false
 	case kindLine, kindSoftLine, kindHardLine, kindHeredoc, kindVerbatim:
 		return 0, true
-	case kindGroup, kindIndent, kindLinePrefix, kindOpener, kindContinued, kindIfBreak, kindFromStructure:
+	case kindGroup, kindIndent, kindIndentFromLine, kindLinePrefix, kindOpener, kindContinued, kindIfBreak, kindFromStructure:
 		return BrokenPrefixWidth(d.parts[0], tabWidth)
 	case kindCondGroup:
 		narrowest, broken := BrokenPrefixWidth(d.parts[0], tabWidth)
@@ -408,7 +414,7 @@ func FirstBreakClosingWidth(d *Doc, tabWidth int) (int, bool) {
 		}
 
 		return FirstBreakClosingWidth(d.parts[0], tabWidth)
-	case kindIndent, kindLinePrefix, kindOpener, kindContinued, kindFromStructure:
+	case kindIndent, kindIndentFromLine, kindLinePrefix, kindOpener, kindContinued, kindFromStructure:
 		return FirstBreakClosingWidth(d.parts[0], tabWidth)
 	case kindConcat:
 		for i, c := range d.parts {
@@ -478,7 +484,7 @@ func suffixWidth(d *Doc, tabWidth int, broken bool) (int, bool) {
 		return suffixWidth(d.parts[0], tabWidth, broken)
 	case kindCondGroup:
 		return suffixWidth(d.parts[0], tabWidth, false)
-	case kindIndent, kindLinePrefix, kindFromStructure:
+	case kindIndent, kindIndentFromLine, kindLinePrefix, kindFromStructure:
 		return suffixWidth(d.parts[0], tabWidth, broken)
 	case kindIfBreak:
 		if broken {
@@ -531,7 +537,7 @@ func prefixWidth(d *Doc, tabWidth int, broken, wrap bool) (int, bool) {
 		return prefixWidth(d.parts[0], tabWidth, broken, wrap)
 	case kindCondGroup:
 		return prefixWidth(d.parts[0], tabWidth, false, wrap)
-	case kindIndent, kindLinePrefix, kindFromStructure:
+	case kindIndent, kindIndentFromLine, kindLinePrefix, kindFromStructure:
 		return prefixWidth(d.parts[0], tabWidth, broken, wrap)
 	case kindIfBreak:
 		if broken {

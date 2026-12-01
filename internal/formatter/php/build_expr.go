@@ -2235,6 +2235,15 @@ func (b *builder) ternary(n *parser.TernaryExpr, lineKnown bool) *document.Doc {
 	// fits, otherwise `?` and `:` lead their own indented lines (PSR-12).
 	// Width-driven, so author breaks are ignored.
 
+	// A condition broken at its operators ends on a continuation line one level
+	// in, so the branches go one further, as the framework writes them. One
+	// glued to a closer (`]) && $flag`) ends back at its own level.
+	branches := document.Indent
+
+	if _, ok := n.Cond.(*parser.BinaryExpr); ok {
+		branches = document.IndentFromLine
+	}
+
 	if n.Then == nil {
 		glues := isBodiedClosure(n.Else) && b.closureGlueDepth < maxGluedClosureNesting
 		if glues {
@@ -2255,7 +2264,7 @@ func (b *builder) ternary(n *parser.TernaryExpr, lineKnown bool) *document.Doc {
 		}
 
 		body := document.Concat(sep, document.Text("?: "), other)
-		broken := document.Group(document.Concat(cond, document.Indent(body)))
+		broken := document.Group(document.Concat(cond, branches(body)))
 
 		if glues && !document.HasForcedBreak(cond) {
 			b.releaseComments(mark)
@@ -2269,7 +2278,7 @@ func (b *builder) ternary(n *parser.TernaryExpr, lineKnown bool) *document.Doc {
 
 	mark := b.markComments()
 	then, other := b.expr(n.Then), b.expr(n.Else)
-	broken := document.Group(document.Concat(cond, document.Indent(document.Concat(
+	broken := document.Group(document.Concat(cond, branches(document.Concat(
 		document.Line(), document.Text("? "), then,
 		document.Line(), document.Text(": "), other,
 	))))

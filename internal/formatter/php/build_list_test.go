@@ -455,3 +455,128 @@ func TestKeyedBinaryValueWithABrokenOperandStaysBesideItsKey(t *testing.T) {
 
 	assertLayoutAtLength(t, src, want, 87)
 }
+
+func TestAssignedArgumentHugsAsItsValueWould(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{"array", "<?php\n\n$target->fill($rows = [\n    'title' => 'Test',\n]);\n"},
+		{"closure", "<?php\n\n$items->map($mapper = function ($item, $key) {\n    return $item;\n});\n"},
+		{"closure after an argument", "<?php\n\n$items->reduce($start, $reducer = function ($carry, $item) {\n    return $carry;\n});\n"},
+		{"named", "<?php\n\nfoo(rows: $rows = [\n    'a' => 1,\n]);\n"},
+		{"compound", "<?php\n\nfoo($rows ??= [\n    'a' => 1,\n]);\n"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := buildPHP(t, tc.src); got != tc.src {
+				t.Fatalf("got %q, want %q", got, tc.src)
+			}
+		})
+	}
+}
+
+func TestKeyedSoleRowKeepsTheAuthorsHug(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			"authored hug kept",
+			"<?php\n\n$response->assertJson(['data' => [\n    'a' => 1,\n    'b' => 2,\n]]);\n",
+			"<?php\n\n$response->assertJson(['data' => [\n    'a' => 1,\n    'b' => 2,\n]]);\n",
+		},
+		{
+			"nested authored hugs kept",
+			"<?php\n\n$rows = ['outer' => ['inner' => [\n    'a' => 1,\n]]];\n",
+			"<?php\n\n$rows = ['outer' => ['inner' => [\n    'a' => 1,\n]]];\n",
+		},
+		{
+			"assigned value",
+			"<?php\n\nconfig(['app.schemes.test' => $config = [\n    'driver' => 'custom',\n]]);\n",
+			"<?php\n\nconfig(['app.schemes.test' => $config = [\n    'driver' => 'custom',\n]]);\n",
+		},
+		{
+			"constant key",
+			"<?php\n\n$rows = [Kind::FIRST => [\n    'a' => 1,\n]];\n",
+			"<?php\n\n$rows = [Kind::FIRST => [\n    'a' => 1,\n]];\n",
+		},
+		{
+			"key on its own line stays expanded",
+			"<?php\n\nconfig([\n    'logging.channel' => [\n        'driver' => 'single',\n    ],\n]);\n",
+			"<?php\n\nconfig([\n    'logging.channel' => [\n        'driver' => 'single',\n    ],\n]);\n",
+		},
+		{
+			"computed key stays expanded",
+			"<?php\n\n$rows = [strtolower($key) => [\n    'a' => 1,\n]];\n",
+			"<?php\n\n$rows = [\n    strtolower($key) => [\n        'a' => 1,\n    ],\n];\n",
+		},
+		{
+			"key too wide for an argument hug",
+			"<?php\n\n$this->assertDatabaseHas($table, ['a_very_long_configuration_key_name_that_keeps_going_on_and_on_and_on_and_on_more_and_more' => [\n    'a' => 1,\n]]);\n",
+			"<?php\n\n$this->assertDatabaseHas(\n    $table,\n    ['a_very_long_configuration_key_name_that_keeps_going_on_and_on_and_on_and_on_more_and_more' => [\n        'a' => 1,\n    ]],\n);\n",
+		},
+		{
+			"key too wide for the line",
+			"<?php\n\n$rows = ['a_very_long_configuration_key_name_that_keeps_going_on_and_on_and_on_and_on_and_on_and_on_and_more_more_more_more' => [\n    'a' => 1,\n]];\n",
+			"<?php\n\n$rows = [\n    'a_very_long_configuration_key_name_that_keeps_going_on_and_on_and_on_and_on_and_on_and_on_and_more_more_more_more' =>\n        [\n            'a' => 1,\n        ],\n];\n",
+		},
+		{
+			"one-line source takes the default layout",
+			"<?php\n\nfoo(['data' => ['first' => 'value one', 'second' => 'value two', 'third' => 'value three', 'fourth' => 'value four', 'fifth' => 'value five']]);\n",
+			"<?php\n\nfoo([\n    'data' => [\n        'first' => 'value one',\n        'second' => 'value two',\n        'third' => 'value three',\n        'fourth' => 'value four',\n        'fifth' => 'value five',\n    ],\n]);\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := buildPHP(t, tc.src)
+			if got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+
+			if again := buildPHP(t, got); again != got {
+				t.Fatalf("not idempotent: %q then %q", got, again)
+			}
+		})
+	}
+}
+
+func TestAssignedCallArgumentCountsItsTargetInTheHugBudget(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			"head fits the budget",
+			"<?php\n\nsprintf($first, $second, $resultValue = format_the_value_for_output($value, [\n    'a' => 1,\n]));\n",
+			"<?php\n\nsprintf($first, $second, $resultValue = format_the_value_for_output($value, [\n    'a' => 1,\n]));\n",
+		},
+		{
+			"target pushes the head past the budget",
+			"<?php\n\nsprintf($first, $second, $resultValue = format_the_value_for_the_output_now($value, [\n    'a' => 1,\n]));\n",
+			"<?php\n\nsprintf(\n    $first,\n    $second,\n    $resultValue = format_the_value_for_the_output_now($value, [\n        'a' => 1,\n    ]),\n);\n",
+		},
+		{
+			"by-reference ampersand counts",
+			"<?php\n\nsprintf($first, $second, $resultValue = &format_the_value_for_output($value, [\n    'a' => 1,\n]));\n",
+			"<?php\n\nsprintf(\n    $first,\n    $second,\n    $resultValue = &format_the_value_for_output($value, [\n        'a' => 1,\n    ]),\n);\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := buildPHP(t, tc.src)
+			if got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+
+			if again := buildPHP(t, got); again != got {
+				t.Fatalf("not idempotent: %q then %q", got, again)
+			}
+		})
+	}
+}

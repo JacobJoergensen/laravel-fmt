@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+* Improved ternary branches to sit one level deeper below a condition broken at its operators
+* Improved an assigned argument, like `$rows = [`, to hug the way its value does
+* Improved a keyed single-row array, like `['data' => [`, to keep the author's hug
+* Fixed Statamic Antlers templates (`.antlers.html`) being formatted as HTML
+* Fixed the blank line between `switch` cases being dropped
 
 ## Version 0.15.0 (2026-11-27)
 * Improved a directive argument that spans lines to always break the layout around it

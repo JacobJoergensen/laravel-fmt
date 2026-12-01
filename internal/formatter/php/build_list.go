@@ -114,16 +114,21 @@ func (b *builder) argListHug(args []parser.Expr, trailing trailingComma) (*docum
 		// measures the same as its flat form and the hug decision does not flip
 		// between passes.
 		lastOpenerWidth := 0
-		if call, ok := args[last].(*parser.CallExpr); ok {
+		lastValue := hugValue(args[last])
+
+		if call, ok := lastValue.(*parser.CallExpr); ok {
 			lastOpenerWidth = b.flatSourceWidth(call.Callee.Span().Start.Offset, call.LParen.Span.End.Offset)
 
 			if width, broke := b.brokenCalleeOpener(call); broke {
 				lastOpenerWidth = width
 			}
+
+			lastOpenerWidth += b.hugPrefixWidth(args[last])
 		}
 
-		if n, ok := args[last].(*parser.NewExpr); ok && has(n.LParen) {
+		if n, ok := lastValue.(*parser.NewExpr); ok && has(n.LParen) {
 			lastOpenerWidth = len("new ") + b.flatSourceWidth(n.Class.Span().Start.Offset, n.LParen.Span.End.Offset)
+			lastOpenerWidth += b.hugPrefixWidth(args[last])
 		}
 
 		if isArrayArg(args[last]) {
@@ -162,9 +167,7 @@ func (b *builder) argListHug(args []parser.Expr, trailing trailingComma) (*docum
 		// block never hugs: its links would hang at the call's indent and read as
 		// steps of the call around it.
 		lastArg := args[last]
-		if n, ok := lastArg.(*parser.NamedArgExpr); ok {
-			lastArg = n.Value
-		}
+		lastArg = hugValue(lastArg)
 
 		if arrow, ok := lastArg.(*parser.ArrowFnExpr); ok {
 			// A body that has to break opens at its first break, not its flat end.
@@ -476,9 +479,7 @@ func hangsChainLinks(e parser.Expr) bool {
 }
 
 func opensBlock(e parser.Expr) bool {
-	if n, ok := e.(*parser.NamedArgExpr); ok {
-		e = n.Value
-	}
+	e = hugValue(e)
 
 	switch v := e.(type) {
 	case *parser.ArrayExpr:
@@ -515,9 +516,7 @@ func allNamedArgs(args []parser.Expr) bool {
 // isCallLikeArg reports whether a hugged last argument opens with its own callee,
 // so hugging it nests one call's break inside another's argument list.
 func isCallLikeArg(arg parser.Expr) bool {
-	if n, ok := arg.(*parser.NamedArgExpr); ok {
-		arg = n.Value
-	}
+	arg = hugValue(arg)
 
 	switch arg.(type) {
 	case *parser.CallExpr, *parser.NewExpr:
@@ -563,13 +562,10 @@ func (b *builder) trailingArgsHug(lead parser.Expr, trailing []parser.Expr) bool
 	return width <= b.cfg.PrintWidth
 }
 
-// isArrowFnArg reports whether arg is an arrow function (a NamedArgExpr is
-// unwrapped first). An arrow breaks through its `=>` body with no closing
-// delimiter, so it cannot carry a first-argument hug ahead of trailing args.
+// An arrow breaks through its `=>` body with no closing delimiter, so it
+// cannot carry a first-argument hug ahead of trailing args.
 func isArrowFnArg(arg parser.Expr) bool {
-	if n, ok := arg.(*parser.NamedArgExpr); ok {
-		arg = n.Value
-	}
+	arg = hugValue(arg)
 
 	_, ok := arg.(*parser.ArrowFnExpr)
 
@@ -608,9 +604,7 @@ func readsInsideOut(arg parser.Expr) bool {
 
 // A call wrapping only an array (`array_filter([`) hugs as the array does.
 func wrapsArray(arg parser.Expr) bool {
-	if n, ok := arg.(*parser.NamedArgExpr); ok {
-		arg = n.Value
-	}
+	arg = hugValue(arg)
 
 	call, ok := arg.(*parser.CallExpr)
 
@@ -618,21 +612,33 @@ func wrapsArray(arg parser.Expr) bool {
 }
 
 func isArrayArg(arg parser.Expr) bool {
-	if n, ok := arg.(*parser.NamedArgExpr); ok {
-		arg = n.Value
-	}
+	arg = hugValue(arg)
 
 	_, ok := arg.(*parser.ArrayExpr)
 
 	return ok
 }
 
+// hugValue is the expression whose shape decides an argument's hug. A name
+// (`rows: [`) or an assignment (`$rows = [`) only prefixes the opening line,
+// so the value behind it hugs as it would alone.
+func hugValue(arg parser.Expr) parser.Expr {
+	for {
+		switch v := arg.(type) {
+		case *parser.NamedArgExpr:
+			arg = v.Value
+		case *parser.AssignExpr:
+			arg = v.Right
+		default:
+			return arg
+		}
+	}
+}
+
 // An empty closure whose braces take two lines, or an empty array holding a
 // comment, breaks the way a filled one does, so it hugs as one does.
 func (b *builder) huggableArg(arg parser.Expr) bool {
-	if n, ok := arg.(*parser.NamedArgExpr); ok {
-		arg = n.Value
-	}
+	arg = hugValue(arg)
 
 	if c, ok := arg.(*parser.ClosureExpr); ok && c.Body != nil && len(c.Body.Stmts) == 0 &&
 		!b.cfg.PHP.InlineEmptyClosureBodies && b.danglingComments(c.Body.RBrace) == nil {
@@ -658,9 +664,7 @@ func isBodiedClosure(e parser.Expr) bool {
 }
 
 func endsInBodiedClosure(arg parser.Expr) bool {
-	if n, ok := arg.(*parser.NamedArgExpr); ok {
-		arg = n.Value
-	}
+	arg = hugValue(arg)
 
 	switch v := arg.(type) {
 	case *parser.BinaryExpr:
@@ -682,11 +686,9 @@ func endsInBodiedClosure(arg parser.Expr) bool {
 // forcing the preceding arguments onto their own lines: a non-empty
 // closure/array/match, a multi-line string, or a call/`new` whose own list breaks
 // cleanly (2+ args or a huggable last arg). Empties are excluded (nothing to
-// break); a NamedArgExpr is unwrapped first.
+// break).
 func isHuggableArg(arg parser.Expr) bool {
-	if n, ok := arg.(*parser.NamedArgExpr); ok {
-		arg = n.Value
-	}
+	arg = hugValue(arg)
 
 	if endsInBodiedClosure(arg) {
 		return true
@@ -743,9 +745,7 @@ func soleArgShape(args []parser.Expr) bool {
 	}
 
 	arg := args[0]
-	if n, ok := arg.(*parser.NamedArgExpr); ok {
-		arg = n.Value
-	}
+	arg = hugValue(arg)
 
 	switch v := arg.(type) {
 	case *parser.ArrowFnExpr:
@@ -830,9 +830,7 @@ func (b *builder) arrowBinaryHeadWidth(arrow *parser.ArrowFnExpr) int {
 // break is kept wherever the arrow prints, so it hugs as an overflowing one
 // does (`Attribute::get(fn () => strtoupper(`).
 func (b *builder) keptBrokenArrowBody(arg parser.Expr) bool {
-	if n, ok := arg.(*parser.NamedArgExpr); ok {
-		arg = n.Value
-	}
+	arg = hugValue(arg)
 
 	arrow, ok := arg.(*parser.ArrowFnExpr)
 	if !ok {
@@ -1032,8 +1030,13 @@ func (b *builder) array(n *parser.ArrayExpr) *document.Doc {
 		}
 	}
 
-	if inner := b.soleHuggedElement(n); inner != nil && open == "[" {
-		d := document.Concat(document.Text(open), b.expr(inner), document.Text(closer))
+	if el := b.soleHuggedElement(n); el != nil && open == "[" {
+		key := document.Text("")
+		if el.Key != nil {
+			key = document.Concat(b.expr(el.Key), document.Text(" => "))
+		}
+
+		d := document.Concat(document.Text(open), key, b.expr(el.Value), document.Text(closer))
 		if lead != nil {
 			return document.Concat(lead, d)
 		}
@@ -1120,18 +1123,37 @@ func (b *builder) array(n *parser.ArrayExpr) *document.Doc {
 // soleHuggedElement returns an array's one element when it hugs the brackets:
 // an array (`[[…]]`) or a `new` whose only argument is an array
 // (`[new X([…])]`), which both open and close on the outer brackets' lines.
-func (b *builder) soleHuggedElement(n *parser.ArrayExpr) parser.Expr {
+func (b *builder) soleHuggedElement(n *parser.ArrayExpr) *parser.ArrayElement {
 	if len(n.Elements) != 1 {
 		return nil
 	}
 
 	el := n.Elements[0]
-	if el.Key != nil || el.Spread || el.ByRef || b.authorBroke(el.Value.Span().Start.Offset) {
+	if el.Spread || el.ByRef || b.authorBroke(el.Value.Span().Start.Offset) {
 		return nil
 	}
 
-	inner, ok := el.Value.(*parser.ArrayExpr)
-	if created, isNew := el.Value.(*parser.NewExpr); isNew && len(created.Args) == 1 {
+	// Authors write a keyed row both hugged and expanded, so only a hug the
+	// author broke across lines is kept. A one-line source has no such choice.
+	if el.Key != nil {
+		if !isAtomKey(el.Key) || b.authorBroke(el.Span().Start.Offset) {
+			return nil
+		}
+
+		if n.Open.Span.Start.Line == n.Close.Span.Start.Line {
+			return nil
+		}
+
+		opener := b.depth*b.cfg.IndentWidth + len("[") + b.hugKeyWidth(el.Key) + len("[")
+		if opener > b.cfg.PrintWidth {
+			return nil
+		}
+	}
+
+	value := hugValue(el.Value)
+
+	inner, ok := value.(*parser.ArrayExpr)
+	if created, isNew := value.(*parser.NewExpr); isNew && len(created.Args) == 1 {
 		inner, ok = created.Args[0].(*parser.ArrayExpr)
 	}
 
@@ -1150,7 +1172,22 @@ func (b *builder) soleHuggedElement(n *parser.ArrayExpr) parser.Expr {
 		return nil
 	}
 
-	return el.Value
+	return el
+}
+
+func isAtomKey(key parser.Expr) bool {
+	switch v := key.(type) {
+	case *parser.StringExpr:
+		return !bytes.ContainsAny(v.Token.Text, "\r\n")
+	case *parser.IntExpr, *parser.VariableExpr:
+		return true
+	case *parser.StaticMemberExpr:
+		_, ident := v.Name.(*parser.IdentExpr)
+
+		return ident
+	}
+
+	return false
 }
 
 func hasKeyedElement(elements []*parser.ArrayElement) bool {

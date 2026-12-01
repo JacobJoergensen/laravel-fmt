@@ -2,6 +2,7 @@ package php
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -1274,5 +1275,72 @@ func TestOperandAfterACallBreaksBeforeTheOperator(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			assertLayoutAtLength(t, tt.src, tt.want, tt.length)
 		})
+	}
+}
+
+func TestTernaryBranchesSitBelowABrokenCondition(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			"broken condition",
+			"<?php\n\n$value = $this->isReadyForTheNextStep() && $this->filesystemAdapter->exists($path = $directory.'routes/handlers/extra/and/more.php') ? $path : null;\n",
+			"<?php\n\n$value = $this->isReadyForTheNextStep()\n    && $this->filesystemAdapter->exists($path = $directory.'routes/handlers/extra/and/more.php')\n        ? $path\n        : null;\n",
+		},
+		{
+			"broken condition with elvis",
+			"<?php\n\n$value = $this->isReadyForTheNextStep() && $this->filesystemAdapter->exists($path = $directory.'routes/handlers/extra/and/more.php') ?: null;\n",
+			"<?php\n\n$value = $this->isReadyForTheNextStep()\n    && $this->filesystemAdapter->exists($path = $directory.'routes/handlers/extra/and/more.php')\n        ?: null;\n",
+		},
+		{
+			"condition on one line",
+			"<?php\n\n$value = $alpha && $beta ? $this->someLongMethodName($argumentNumberOne, $argumentNumberTwo, $argumentNumberThree) : $fallback;\n",
+			"<?php\n\n$value = $alpha && $beta\n    ? $this->someLongMethodName($argumentNumberOne, $argumentNumberTwo, $argumentNumberThree)\n    : $fallback;\n",
+		},
+		{
+			"branch opening a closure stays below a fitting condition",
+			"<?php\n\nfunction keys($kind)\n{\n    return $kind !== 'string' ? array_keys($this->dictionary[$kind]) : array_map(function ($id) {\n        return (string) $id;\n    }, array_filter(array_keys($this->dictionary[$kind])));\n}\n",
+			"<?php\n\nfunction keys($kind)\n{\n    return $kind !== 'string'\n        ? array_keys($this->dictionary[$kind])\n        : array_map(function ($id) {\n            return (string) $id;\n        }, array_filter(array_keys($this->dictionary[$kind])));\n}\n",
+		},
+		{
+			"named argument",
+			"<?php\n\nArr::get(\n    default: $this->isReadyForTheNextStep() && $this->filesystemAdapter->exists($path = $directory.'routes/handlers/extra/and/more.php') ? $path : null,\n);\n",
+			"<?php\n\nArr::get(\n    default: $this->isReadyForTheNextStep()\n        && $this->filesystemAdapter->exists($path = $directory.'routes/handlers/extra/and/more.php')\n            ? $path\n            : null,\n);\n",
+		},
+		{
+			"condition glued to a broken array",
+			"<?php\n\n$x = in_array($value, [\n    'a',\n    'b',\n]) && $flag ? $yes : $no;\n",
+			"<?php\n\n$x = in_array($value, [\n    'a',\n    'b',\n]) && $flag\n    ? $yes\n    : $no;\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := buildPHP(t, tc.src)
+			if got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+
+			if again := buildPHP(t, got); again != got {
+				t.Fatalf("not idempotent: %q then %q", got, again)
+			}
+		})
+	}
+}
+
+// A branch doc held twice per level makes a deep chain take exponential time.
+func TestDeeplyNestedTernaryWithBinaryConditionsFormats(t *testing.T) {
+	const levels = 30
+
+	nested := "0"
+	for i := range levels {
+		nested = fmt.Sprintf("$a%d && $b%d ? %d : (%s)", i, i, i, nested)
+	}
+
+	got := buildPHP(t, "<?php\n\n$r = "+nested+";\n")
+	if again := buildPHP(t, got); again != got {
+		t.Fatalf("not idempotent: %q then %q", got, again)
 	}
 }
